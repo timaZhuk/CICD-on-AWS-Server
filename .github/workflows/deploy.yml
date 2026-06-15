@@ -1,0 +1,80 @@
+name: Deploy to AWS EC2
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      - name: Build and push with Docker Compose
+        run: |
+          # Собираем образы, используя имена из поля 'image' в docker-compose.yml
+          docker compose build
+          # Отправляем их в Docker Hub
+          docker compose push
+
+  deploy:
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy via SSH
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.HOST }}
+          username: ubuntu
+          key: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          script: |
+            mkdir -p ~/projects/node-micro-practice
+            cd ~/projects/node-micro-practice
+
+            if [ ! -d ".git" ]; then
+              git clone https://github.com/timaZhuk/NodeJS-microservises-deploy-Test-CICD.git .
+            else
+              git fetch --all
+              git reset --hard origin/main
+            fi
+
+            cat <<EOF > .env
+            MONGO_URI=${{ secrets.MONGO_URI }}
+            JWT_SECRET_KEY=${{ secrets.JWT_SECRET_KEY }}
+            RABBITMQ_URL=${{ secrets.RABBITMQ_URL }}
+            REDIS_URL=${{ secrets.REDIS_URL }}
+            NODE_ENV=${{ secrets.NODE_ENV }}
+            API_GATEWAY_PORT=${{ secrets.API_GATEWAY_PORT }}
+            IDENTITY_SERVICE_URL=${{ secrets.IDENTITY_SERVICE_URL }}
+            IDENTITY_SERVICE_PORT=${{ secrets.IDENTITY_SERVICE_PORT }}
+            POST_SERVICE_URL=${{ secrets.POST_SERVICE_URL }}
+            POST_SERVICE_PORT=${{ secrets.POST_SERVICE_PORT }}
+            MEDIA_SERVICE_URL=${{ secrets.MEDIA_SERVICE_URL }}
+            MEDIA_SERVICE_PORT=${{ secrets.MEDIA_SERVICE_PORT }}
+            SEARCH_SERVICE_URL=${{ secrets.SEARCH_SERVICE_URL }}
+            SEARCH_SERVICE_PORT=${{ secrets.SEARCH_SERVICE_PORT }}
+            CLOUDINARY_API_KEY=${{ secrets.CLOUDINARY_API_KEY }}
+            CLOUDINARY_API_SECRET=${{ secrets.CLOUDINARY_API_SECRET }}
+            CLOUDINARY_CLOUD_NAME=${{ secrets.CLOUDINARY_CLOUD_NAME }}
+            EOF
+
+            cp .env ./api-gateway/.env
+            cp .env ./identity-service/.env
+            cp .env ./post-service/.env
+            cp .env ./media-service/.env
+            cp .env ./search-service/.env
+
+            echo "${{ secrets.DOCKER_PASSWORD }}" | docker login -u "${{ secrets.DOCKER_USERNAME }}" --password-stdin
+
+            docker compose pull
+            docker compose down
+            docker compose up -d
+            docker image prune -f
